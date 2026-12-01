@@ -1,9 +1,9 @@
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import Project, ProjectMember, User, Issue
 from app.schemas.projects import ProjectCreate, ProjectMemberAdd
+from app.core.exceptions import AppException
 
 
 def check_project_admin(project_id: int, db: Session, current_user: User):
@@ -16,7 +16,7 @@ def check_project_admin(project_id: int, db: Session, current_user: User):
     ).first()
 
     if not membership or membership.project_role != "admin":
-        raise HTTPException(status_code=403, detail="Project admin access required")
+        raise AppException("Project admin access required", "PROJECT_ADMIN_REQUIRED", 403)
 
 
 def create_project(db: Session, project_data: ProjectCreate, current_admin: User):
@@ -43,6 +43,9 @@ def create_project(db: Session, project_data: ProjectCreate, current_admin: User
 
 
 def get_my_projects(db: Session, current_user: User):
+    if current_user.role == "admin":
+        return db.query(Project).all()
+
     return db.query(Project).join(ProjectMember).filter(
         ProjectMember.user_id == current_user.id
     ).all()
@@ -52,14 +55,14 @@ def add_project_member(db: Session, project_id: int, member_data: ProjectMemberA
     project = db.query(Project).filter(Project.id == project_id).first()
 
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
 
     check_project_admin(project_id, db, current_user)
 
     user = db.query(User).filter(User.id == member_data.user_id).first()
 
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise AppException("User not found", "USER_NOT_FOUND", 404)
 
     existing = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
@@ -67,7 +70,7 @@ def add_project_member(db: Session, project_id: int, member_data: ProjectMemberA
     ).first()
 
     if existing:
-        raise HTTPException(status_code=409, detail="User is already a project member")
+        raise AppException("User is already a project member", "MEMBER_ALREADY_EXISTS", 409)
 
     membership = ProjectMember(
         project_id=project_id,
@@ -85,7 +88,7 @@ def remove_project_member(db: Session, project_id: int, user_id: int, current_us
     project = db.query(Project).filter(Project.id == project_id).first()
 
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
 
     check_project_admin(project_id, db, current_user)
 
@@ -95,10 +98,10 @@ def remove_project_member(db: Session, project_id: int, user_id: int, current_us
     ).first()
 
     if not membership:
-        raise HTTPException(status_code=404, detail="Project member not found")
+        raise AppException("Project member not found", "MEMBER_NOT_FOUND", 404)
 
     if membership.project_role == "admin":
-        raise HTTPException(status_code=400, detail="Cannot remove the project admin")
+        raise AppException("Cannot remove the project admin", "CANNOT_REMOVE_PROJECT_ADMIN", 400)
 
     db.delete(membership)
     db.commit()
@@ -110,13 +113,13 @@ def get_project_details(db: Session, project_id: int, current_user: User):
     project = db.query(Project).filter(Project.id == project_id).first()
 
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
 
     if current_user.role != "admin" and not db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == current_user.id
     ).first():
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     members = db.query(User).join(ProjectMember).filter(
         ProjectMember.project_id == project_id
@@ -138,12 +141,12 @@ def delete_project(db: Session, project_id: int, current_user: User):
     project = db.query(Project).filter(Project.id == project_id).first()
 
     if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
 
     check_project_admin(project_id, db, current_user)
 
     if db.query(Issue).filter(Issue.project_id == project_id).first():
-        raise HTTPException(status_code=409, detail="Cannot delete a project that contains issues")
+        raise AppException("Cannot delete a project that contains issues", "PROJECT_HAS_ISSUES", 409)
 
     db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id

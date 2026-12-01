@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, status, Query
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -25,8 +25,20 @@ def create_issue_endpoint(project_id: int, issue_data: IssueCreate, db: Session 
 
 
 @router.get("/project/{project_id}", response_model=list[IssueResponse])
-def get_project_issues_endpoint(project_id: int, status_filter: str | None = None, priority: str | None = None, assignee_id: int | None = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return get_project_issues(db, project_id, current_user, status_filter, priority, assignee_id)
+def get_project_issues_endpoint(
+    project_id: int,
+    status_filter: str | None = None,
+    priority: str | None = None,
+    assignee_id: int | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return get_project_issues(
+        db, project_id, current_user,
+        status_filter, priority, assignee_id, skip, limit
+    )
 
 
 @router.get("/{issue_id}")

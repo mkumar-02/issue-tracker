@@ -1,27 +1,27 @@
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import Issue, Project, ProjectMember, User
 from app.schemas.issues import IssueCreate, IssueUpdate, IssueAssign
+from app.core.exceptions import AppException
 
 
 def create_issue(db: Session, project_id: int, issue_data: IssueCreate, current_user: User):
+    project = db.query(Project).filter(Project.id == project_id).first()
+
+    if not project:
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
+
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == current_user.id
     ).first()
 
-    if not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+    if current_user.role != "admin" and not membership:
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     if issue_data.priority not in ["low", "medium", "high"]:
-        raise HTTPException(status_code=400, detail="Invalid priority")
-
-    project = db.query(Project).filter(Project.id == project_id).first()
-
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise AppException("Invalid priority", "INVALID_PRIORITY", 400)
 
     last_issue = db.query(Issue).filter(
         Issue.project_id == project_id
@@ -39,9 +39,6 @@ def create_issue(db: Session, project_id: int, issue_data: IssueCreate, current_
         issue_number=issue_number
     )
 
-    if not issue.title:
-        raise HTTPException(status_code=422, detail="Title cannot be blank")
-
     db.add(issue)
     db.commit()
     db.refresh(issue)
@@ -49,19 +46,37 @@ def create_issue(db: Session, project_id: int, issue_data: IssueCreate, current_
     return issue
 
 
-def get_project_issues(db: Session, project_id: int, current_user: User, status_filter: str | None = None, priority: str | None = None, assignee_id: int | None = None):
+
+def get_project_issues(
+    db: Session,
+    project_id: int,
+    current_user: User,
+    status_filter: str | None = None,
+    priority: str | None = None,
+    assignee_id: int | None = None,
+    skip: int = 0,
+    limit: int = 10
+):
+    project = db.query(Project).filter(Project.id == project_id).first()
+
+    if not project:
+        raise AppException("Project not found", "PROJECT_NOT_FOUND", 404)
+
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == current_user.id
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
-    project = db.query(Project).filter(Project.id == project_id).first()
+    valid_statuses = ["open", "in_progress", "in_review", "done", "closed"]
 
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    if status_filter and status_filter not in valid_statuses:
+        raise AppException("Invalid issue status filter", "INVALID_STATUS", 400)
+
+    if priority and priority not in ["low", "medium", "high"]:
+        raise AppException("Invalid priority filter", "INVALID_PRIORITY", 400)
 
     query = db.query(Issue).filter(Issue.project_id == project_id)
 
@@ -71,16 +86,16 @@ def get_project_issues(db: Session, project_id: int, current_user: User, status_
     if priority:
         query = query.filter(Issue.priority == priority)
 
-    if assignee_id:
+    if assignee_id is not None:
         query = query.filter(Issue.assignee_id == assignee_id)
 
-    return query.order_by(Issue.issue_number).all()
+    return query.order_by(Issue.issue_number).offset(skip).limit(limit).all()
 
 def get_issue(db: Session, issue_id: int, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -88,7 +103,7 @@ def get_issue(db: Session, issue_id: int, current_user: User):
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     return {
         "id": issue.id,
@@ -117,10 +132,10 @@ def assign_issue(db: Session, issue_id: int, data: IssueAssign, current_user: Us
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     if issue.status == "closed":
-        raise HTTPException(status_code=400, detail="Reopen the issue before modifying it")
+        raise AppException("Reopen the issue before modifying it", "ISSUE_CLOSED", 400)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -128,7 +143,7 @@ def assign_issue(db: Session, issue_id: int, data: IssueAssign, current_user: Us
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     if data.assignee_id is not None:
         assignee_membership = db.query(ProjectMember).filter(
@@ -137,7 +152,7 @@ def assign_issue(db: Session, issue_id: int, data: IssueAssign, current_user: Us
         ).first()
 
         if not assignee_membership:
-            raise HTTPException(status_code=400, detail="Assignee must be a member of this project")
+            raise AppException("Assignee must be a member of this project", "INVALID_ASSIGNEE", 400)
 
     issue.assignee_id = data.assignee_id
     db.commit()
@@ -149,11 +164,12 @@ def assign_issue(db: Session, issue_id: int, data: IssueAssign, current_user: Us
         "assignee_id": issue.assignee_id
     }
 
+
 def update_issue(db: Session, issue_id: int, data: IssueUpdate, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -161,21 +177,15 @@ def update_issue(db: Session, issue_id: int, data: IssueUpdate, current_user: Us
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     if issue.status == "closed":
-        raise HTTPException(status_code=400, detail="Reopen the issue before updating it")
+        raise AppException("Reopen the issue before updating it", "ISSUE_CLOSED", 400)
 
     updates = data.model_dump(exclude_unset=True)
 
-    if "title" in updates and not updates["title"].strip():
-        raise HTTPException(status_code=422, detail="Title cannot be blank")
-
     if "priority" in updates and updates["priority"] not in ["low", "medium", "high"]:
-        raise HTTPException(status_code=400, detail="Invalid priority")
-
-    if "status" in updates:
-        raise HTTPException(status_code=400, detail="Use the status transition endpoint to change status")
+        raise AppException("Invalid priority", "INVALID_PRIORITY", 400)
 
     for key, value in updates.items():
         if key == "title":
@@ -187,11 +197,12 @@ def update_issue(db: Session, issue_id: int, data: IssueUpdate, current_user: Us
 
     return issue
 
+
 def update_issue_status(db: Session, issue_id: int, new_status: str, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -199,13 +210,13 @@ def update_issue_status(db: Session, issue_id: int, new_status: str, current_use
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     is_project_admin = membership and membership.project_role == "admin"
     is_assignee = current_user.id == issue.assignee_id
 
     if current_user.role != "admin" and not is_project_admin and not is_assignee:
-        raise HTTPException(status_code=403, detail="Only the assignee or project admin can change issue status")
+        raise AppException("Only the assignee or project admin can change issue status", "STATUS_CHANGE_FORBIDDEN", 403)
 
     transitions = {
         "open": "in_progress",
@@ -215,12 +226,13 @@ def update_issue_status(db: Session, issue_id: int, new_status: str, current_use
     }
 
     if issue.status == "closed":
-        raise HTTPException(status_code=400, detail="Reopen the issue before changing its status")
+        raise AppException("Reopen the issue before changing its status", "ISSUE_CLOSED", 400)
 
     if transitions.get(issue.status) != new_status:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid transition from {issue.status} to {new_status}"
+        raise AppException(
+            f"Invalid transition from {issue.status} to {new_status}",
+            "INVALID_STATUS_TRANSITION",
+            400
         )
 
     issue.status = new_status
@@ -234,7 +246,7 @@ def reopen_issue(db: Session, issue_id: int, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -242,16 +254,16 @@ def reopen_issue(db: Session, issue_id: int, current_user: User):
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     is_project_admin = membership and membership.project_role == "admin"
     is_assignee = current_user.id == issue.assignee_id
 
     if current_user.role != "admin" and not is_project_admin and not is_assignee:
-        raise HTTPException(status_code=403, detail="Only the assignee or project admin can reopen an issue")
+        raise AppException("Only the assignee or project admin can reopen an issue", "REOPEN_FORBIDDEN", 403)
 
     if issue.status != "closed":
-        raise HTTPException(status_code=400, detail="Only closed issues can be reopened")
+        raise AppException("Only closed issues can be reopened", "ISSUE_NOT_CLOSED", 400)
 
     issue.status = "open"
     db.commit()

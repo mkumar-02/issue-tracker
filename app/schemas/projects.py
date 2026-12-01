@@ -18,4 +18,4 @@ class ProjectResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 class ProjectMemberAdd(BaseModel):
-    user_id: int
+    user_id: int = Field(gt=0)

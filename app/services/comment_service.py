@@ -1,19 +1,19 @@
 
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import Comment, Issue, ProjectMember, User
 from app.schemas.comments import CommentCreate
+from app.core.exceptions import AppException
 
 
 def add_comment(db: Session, issue_id: int, data: CommentCreate, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     if issue.status == "closed":
-        raise HTTPException(status_code=400, detail="Cannot comment on a closed issue")
+        raise AppException("Cannot comment on a closed issue", "ISSUE_CLOSED", 400)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -21,10 +21,10 @@ def add_comment(db: Session, issue_id: int, data: CommentCreate, current_user: U
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     if not data.content.strip():
-        raise HTTPException(status_code=422, detail="Comment cannot be blank")
+        raise AppException("Comment cannot be blank", "COMMENT_BLANK", 422)
 
     comment = Comment(
         content=data.content.strip(),
@@ -43,7 +43,7 @@ def get_issue_comments(db: Session, issue_id: int, current_user: User):
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
 
     if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
+        raise AppException("Issue not found", "ISSUE_NOT_FOUND", 404)
 
     membership = db.query(ProjectMember).filter(
         ProjectMember.project_id == issue.project_id,
@@ -51,7 +51,7 @@ def get_issue_comments(db: Session, issue_id: int, current_user: User):
     ).first()
 
     if current_user.role != "admin" and not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+        raise AppException("You are not a member of this project", "NOT_PROJECT_MEMBER", 403)
 
     return db.query(Comment).filter(
         Comment.issue_id == issue_id
@@ -62,13 +62,13 @@ def update_comment(db: Session, comment_id: int, data: CommentCreate, current_us
     comment = db.query(Comment).filter(Comment.id == comment_id).first()
 
     if not comment:
-        raise HTTPException(status_code=404, detail="Comment not found")
+        raise AppException("Comment not found", "COMMENT_NOT_FOUND", 404)
 
     if comment.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You can only edit your own comments")
+        raise AppException("You can only edit your own comments", "COMMENT_UPDATE_FORBIDDEN", 403)
 
     if not data.content.strip():
-        raise HTTPException(status_code=422, detail="Comment cannot be blank")
+        raise AppException("Comment cannot be blank", "COMMENT_BLANK", 422)
 
     comment.content = data.content.strip()
 
@@ -82,10 +82,10 @@ def delete_comment(db: Session, comment_id: int, current_user: User):
     comment = db.query(Comment).filter(Comment.id == comment_id).first()
 
     if not comment:
-        raise HTTPException(status_code=404, detail="Comment not found")
+        raise AppException("Comment not found", "COMMENT_NOT_FOUND", 404)
 
     if comment.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You can only delete your own comments")
+        raise AppException("You can only delete your own comments", "COMMENT_DELETE_FORBIDDEN", 403)
 
     db.delete(comment)
     db.commit()
